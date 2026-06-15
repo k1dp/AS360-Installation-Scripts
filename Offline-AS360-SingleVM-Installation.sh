@@ -265,6 +265,140 @@ download_files() {
 }
 
 # ─────────────────────────────────────────────
+# EXTRA DOWNLOADS (optional, after 5 mandatory)
+# ─────────────────────────────────────────────
+extra_downloads() {
+    echo ""
+    echo "========================================"
+    echo "   Additional Downloads"
+    echo "========================================"
+
+    EXTRA_SUCCESS=()
+    EXTRA_FAILED=()
+    EXTRA_COUNT=0
+
+    while true; do
+        read -rp "  Do you want to download an additional file? [y/n]: " ANSWER
+        case "$ANSWER" in
+            y|Y)
+                EXTRA_COUNT=$((EXTRA_COUNT + 1))
+                echo ""
+
+                # ── Get valid URL ──
+                while true; do
+                    read -rp "  Extra File [$EXTRA_COUNT] - Enter URL: " URL
+                    if [ -z "$URL" ]; then
+                        print_error "URL cannot be empty. Please enter a valid URL."
+                    elif [[ "$URL" =~ ^https?:// ]]; then
+                        break
+                    else
+                        print_error "Invalid URL. Must start with http:// or https://. Try again."
+                    fi
+                done
+
+                # ── Extract filename ──
+                FILENAME=$(basename "$URL" | sed 's/[?#].*//')
+                FILENAME="${FILENAME:-extra_file_$EXTRA_COUNT}"
+
+                # ── Check URL status ──
+                echo ""
+                print_warn "Checking URL..."
+                HTTP_STATUS=$(wget --server-response --spider "$URL" 2>&1 | awk '/HTTP\//{code=$2; reason=$3" "$4" "$5} END{print code, reason}' | xargs)
+                STATUS_CODE=$(echo "$HTTP_STATUS" | awk '{print $1}')
+                STATUS_TEXT=$(echo "$HTTP_STATUS" | cut -d'"'"' '"'"' -f2-)
+
+                echo "  File Name  : $FILENAME"
+                echo "  Status     : $STATUS_CODE $STATUS_TEXT"
+                echo ""
+
+                if [[ "$STATUS_CODE" != "200" ]]; then
+                    print_error "❌ Cannot download: $FILENAME (HTTP $STATUS_CODE $STATUS_TEXT)"
+                    EXTRA_FAILED+=("$FILENAME")
+                    echo ""
+                    continue
+                fi
+
+                # ── Duplicate check (name + size) ──
+                REMOTE_SIZE=$(wget --server-response --spider "$URL" 2>&1 | awk '/Content-Length:/{print $2}' | tail -1 | tr -d '"'"'
+'"'"')
+                DO_DOWNLOAD=true
+
+                if [ -f "$BASE_DIR/$FILENAME" ]; then
+                    LOCAL_SIZE=$(stat -c%s "$BASE_DIR/$FILENAME")
+                    echo "  ⚠️  File already exists in aio-setup!"
+                    echo "  Local size : ${LOCAL_SIZE} bytes"
+                    echo "  Remote size: ${REMOTE_SIZE:-unknown} bytes"
+                    echo ""
+
+                    if [ -n "$REMOTE_SIZE" ] && [ "$LOCAL_SIZE" -eq "$REMOTE_SIZE" ]; then
+                        print_warn "Name and size MATCH — likely the exact same file."
+                    else
+                        print_warn "Same filename but DIFFERENT size — may be a newer/different version."
+                    fi
+
+                    echo ""
+                    while true; do
+                        read -rp "  Overwrite '"'"'$FILENAME'"'"'? [y/n]: " CHOICE
+                        case "$CHOICE" in
+                            y|Y) print_warn "Overwriting..."; DO_DOWNLOAD=true;  break ;;
+                            n|N) print_status "⏭️  Kept existing: $FILENAME"; EXTRA_SUCCESS+=("$FILENAME (kept existing)"); DO_DOWNLOAD=false; break ;;
+                            *)   print_error "Please enter y or n." ;;
+                        esac
+                    done
+                    echo ""
+                fi
+
+                # ── Download ──
+                if [ "$DO_DOWNLOAD" = true ]; then
+                    print_status "Starting download..."
+                    if wget --progress=bar:force -O "$BASE_DIR/$FILENAME" "$URL" 2>&1; then
+                        echo ""
+                        print_status "✅ Download complete: $FILENAME"
+                        EXTRA_SUCCESS+=("$FILENAME")
+                    else
+                        echo ""
+                        print_error "❌ Download failed: $FILENAME"
+                        rm -f "$BASE_DIR/$FILENAME"
+                        EXTRA_FAILED+=("$FILENAME")
+                    fi
+                fi
+
+                echo ""
+                ;;
+            n|N)
+                print_status "No more additional downloads."
+                break
+                ;;
+            *)
+                print_error "Please enter y or n."
+                ;;
+        esac
+    done
+
+    # ── Extra downloads summary ──
+    if [ $EXTRA_COUNT -gt 0 ]; then
+        echo ""
+        echo "========================================"
+        echo "   Additional Downloads Summary"
+        echo "========================================"
+        if [ ${#EXTRA_SUCCESS[@]} -gt 0 ]; then
+            print_status "Successfully handled (${#EXTRA_SUCCESS[@]}):"
+            for F in "${EXTRA_SUCCESS[@]}"; do
+                echo "    ✅ $F"
+            done
+        fi
+        if [ ${#EXTRA_FAILED[@]} -gt 0 ]; then
+            echo ""
+            print_error "Failed (${#EXTRA_FAILED[@]}):"
+            for F in "${EXTRA_FAILED[@]}"; do
+                echo "    ❌ $F"
+            done
+        fi
+        echo "========================================"
+    fi
+}
+
+# ─────────────────────────────────────────────
 # MAIN
 # ─────────────────────────────────────────────
 echo "========================================"
@@ -283,3 +417,4 @@ echo "========================================"
 
 setup_folders
 download_files
+extra_downloads
